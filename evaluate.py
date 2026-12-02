@@ -13,7 +13,8 @@ from omegaconf import OmegaConf
 from instok3d.build import build_datamodule, build_evaluator, build_solver_from_config
 from instok3d.config import CONFIG_NAME, apply_overrides, parse_args
 from instok3d.utils.weights import (
-    find_weights_file, load_lightning_state_dict, load_safetensors_state_dict, subset_state_dict,
+    CHECKPOINT_DIR, find_weights_file, load_lightning_state_dict, load_safetensors_state_dict,
+    subset_state_dict,
 )
 
 _MODEL_SECTIONS = ('backbone', 'model', 'solver', 'teacher')
@@ -28,7 +29,8 @@ def main():
         if hasattr(module, 'load_pretrained_weights'):
             module.load_pretrained_weights()
 
-    weights_path = find_weights_file(model_dir, is_best=cfg.is_best)
+    # A weights file passed as load= is used as is; a directory gives its best / last weights.
+    weights_path = find_weights_file(cfg.load, is_best=cfg.is_best)
     print(f'Loading weights from {weights_path}')
     load_weights(solver, weights_path)
     solver.eval()
@@ -45,7 +47,14 @@ def load_eval_config():
         raise SystemExit('Pass the model directory or training run with load=<dir>.')
     if not path.exists(load):
         raise SystemExit(f'load={load} does not exist.')
-    model_dir = load if path.isdir(load) else path.dirname(load)
+    if path.isdir(load):
+        model_dir = load
+    else:
+        # A weights file: its model directory, or the training run of checkpoints/<name>.ckpt.
+        model_dir = path.dirname(load)
+        in_run = not path.exists(path.join(model_dir, CONFIG_NAME))
+        if in_run and path.basename(model_dir) == CHECKPOINT_DIR:
+            model_dir = path.dirname(model_dir)
     if not path.exists(path.join(model_dir, CONFIG_NAME)):
         raise SystemExit(f'load={load}: no {CONFIG_NAME} found in {model_dir}.')
 
