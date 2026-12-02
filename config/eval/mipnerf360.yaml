@@ -1,2 +1,0 @@
-_base_: benchmark_recon
-output_subdir: outputs/mipnerf360

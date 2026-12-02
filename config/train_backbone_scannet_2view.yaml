@@ -1,10 +1,95 @@
 # Step 0: fine-tune VGGT with a pixel-aligned Gaussian head (ScanNet + ScanNet++, 2 views).
-_base_: train
+#   python train.py config/train_backbone_scannet_2view.yaml name=<run>
 
-dm: scannet_2view_backbone
-solver: backbone_finetune
-model: pixel_aligned
-backbone: vggt_intr_finetune
+name: null          # run name; the run is written to logs/<name>/
+seed: 0
+gpus: -1            # number of GPUs; -1 uses every visible GPU
+debug: false        # true: one training and one validation batch, no logs or checkpoints
+resume: true        # true | last | best | <checkpoint path> | false
+init_from: null     # run dir, model dir, .ckpt or .safetensors that initialises the model
+logger: csv         # csv | wandb
+wandb:
+  project: instok3d
+  entity: null
 
+# Arguments of lightning.pytorch.Trainer.
 trainer:
   max_epochs: 20
+  precision: bf16-mixed
+  gradient_clip_val: 0.5
+  check_val_every_n_epoch: 1
+  log_every_n_steps: 10
+
+# instok3d.data.unified.UnifiedSceneDataModule
+data:
+  batch_size: 32    # per GPU
+  num_workers: 8
+  num_views: 2
+  input_hw: [256, 256]
+  target_hw: [256, 256]
+  normalize_cameras: false
+  use_instance_mask: false
+  view_samplers:
+    paired_2view_scannet:
+      kind: scannet
+      llff_hold: 8
+      test_ids: [1, 4]
+    paired_2view_scannetpp:
+      kind: scannetpp
+      min_gap: 5
+      max_gap: 15
+  data_sources:
+  - name: scannet
+    view_sampler: paired_2view_scannet
+    dataset_root: datasets/scannetv2
+    gt_subdir: gt_h5
+    invalid_json_path: assets/scannet_invalid_frames.json
+    split_last_n_val: 50
+    frame_load_stride: 10
+    repeat: 8
+    phases: [train]
+  - name: scannetpp
+    view_sampler: paired_2view_scannetpp
+    dataset_root: datasets/scannetpp
+    gt_subdir: scannetpph5_256
+    val_scene_list_path: nvs_sem_val.txt
+    frame_load_stride: 1
+    repeat: 8
+    phases: [train]
+  benchmark:
+    name: scannet_test
+    dataset_root: datasets/scannet_test
+    target_hw: [256, 256]
+    num_views: 2
+    crop_mode: pp_square    # pp_square | dust3r
+    invalid_json_path: assets/scannet_invalid_frames.json
+
+# instok3d.backbones.vggt_intr.VGGTIntrBackbone
+backbone:
+  img_size: 256
+  patch_size: 16
+  embed_dim: 1024
+  input_hw: [256, 256]
+  freeze: false
+  finetuning_heads: [point]
+  finetuning_num_layers: -1
+  finetuned_weights_path: null
+
+# instok3d.models.pixel_aligned.PixelAlignedReconstructionModel
+model:
+  name: pixel_aligned
+  patch_size: 16
+  sh_degree: 0
+  rendering_resolution: 256
+
+# instok3d.solvers.recon.ReconSolver
+solver:
+  name: recon
+  lr: 0.0002
+  backbone_lr_scale: 0.1
+  weight_decay: 0.02
+  warmup_epochs: 0.5
+  min_lr: 1.0e-06
+  coeff_perceptual: 0.05
+  val_vis_interval: 20
+  track_metric: psnr

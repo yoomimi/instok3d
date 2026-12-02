@@ -22,10 +22,8 @@ import h5py
 import numpy as np
 import torch
 from PIL import Image
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import Dataset
 
-from engine import inject
-from engine.components import DataModule
 from instok3d.data.scannet_label_remap import (
     DEFAULT_LABELS,
     DEFAULT_TSV,
@@ -184,8 +182,8 @@ class ScanNetLSMTestDataset(Dataset):
 
     def __init__(
         self,
-        scene_names: Sequence[str],
-        dataset_root: str,
+        dataset_root: str = 'datasets/scannet_test',
+        scene_names: Optional[Sequence[str]] = None,
         target_hw: Sequence[int] = (224, 224),
         llff_hold: int = DEFAULT_LLFF_HOLD,
         test_ids: Sequence[int] = DEFAULT_TEST_IDS,
@@ -200,6 +198,8 @@ class ScanNetLSMTestDataset(Dataset):
     ):
         """
         Args:
+            scene_names: scenes to use; None uses every scene of the frame list that exists
+                under ``dataset_root``.
             invalid_json_path: json of ``{scene: [frame_id, ...] | "all_invalid"}``; samples
                 that use a listed frame are dropped.
             instance_mask_void_id: instance id that is remapped to -1 in ``target_masks``.
@@ -237,6 +237,10 @@ class ScanNetLSMTestDataset(Dataset):
             raise FileNotFoundError(f'Frame list not found: {frame_list_path}')
         with open(frame_list_path, 'r') as f:
             frame_lists = json.load(f)
+        if scene_names is None:
+            scene_names = [s for s in sorted(frame_lists) if (self.dataset_root / s).is_dir()]
+            if not scene_names:
+                raise RuntimeError(f'No test scenes found under {self.dataset_root}')
 
         self.samples: List[Dict[str, Any]] = []
         missing: List[str] = []
@@ -394,61 +398,3 @@ class ScanNetLSMTestDataset(Dataset):
             out['target_labelmap'] = torch.from_numpy(labels[n_ctx:])
             out['input_labelmap'] = torch.from_numpy(labels[:n_ctx])
         return out
-
-
-class ScanNetLSMTestDataModule(DataModule):
-    """Evaluation-only data module of the ScanNet test set."""
-
-    @inject(dataset_builder='.dataset')
-    def __init__(
-        self,
-        dataset_builder,
-        batch_size: int = 1,
-        eval_batch_size: int = 1,
-        num_workers: int = 0,
-        dataset_root: str = 'datasets/scannet_test',
-    ):
-        super().__init__(batch_size=batch_size, eval_batch_size=eval_batch_size)
-        self.dataset_builder = dataset_builder
-        self.dataset_root = str(dataset_root)
-        self.num_workers = int(num_workers)
-        self._scene_names = self._discover_scenes()
-        logger.info(
-            'ScanNetLSMTestDataModule: %d scenes under %s',
-            len(self._scene_names), self.dataset_root,
-        )
-
-    def _discover_scenes(self) -> List[str]:
-        """Scenes of ``selected_seqs_test.json`` that exist under the dataset root."""
-        root = Path(self.dataset_root)
-        if not root.is_dir():
-            raise FileNotFoundError(f'Dataset root does not exist: {root}')
-
-        with open(root / FRAME_LIST_FILE, 'r') as f:
-            requested = sorted(json.load(f).keys())
-
-        scenes = [s for s in requested if (root / s).is_dir()]
-        if len(scenes) < len(requested):
-            logger.warning(
-                '%d requested scenes are missing under %s', len(requested) - len(scenes), root,
-            )
-        if not scenes:
-            raise RuntimeError(f'No test scenes found under {root}')
-        return scenes
-
-    def dataset(self, phase: str) -> Dataset:
-        if str(phase).strip().lower() == 'train':
-            raise NotImplementedError('ScanNetLSMTestDataModule has no training split.')
-        return self.dataset_builder(
-            scene_names=self._scene_names,
-            dataset_root=self.dataset_root,
-        )
-
-    def dataloader(self, dataset: Dataset, phase: str) -> DataLoader:
-        return DataLoader(
-            dataset,
-            batch_size=self.eval_batch_size,
-            shuffle=False,
-            num_workers=self.num_workers,
-            pin_memory=True,
-        )

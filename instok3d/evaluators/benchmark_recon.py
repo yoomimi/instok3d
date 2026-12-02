@@ -9,10 +9,9 @@ from torch.nn import functional as F
 from torchmetrics.functional.image import structural_similarity_index_measure
 from torchmetrics.image import PeakSignalNoiseRatio, StructuralSimilarityIndexMeasure
 
-import engine
-from engine import inject
-from engine.components import Evaluator
+from instok3d.evaluators.base import Evaluator
 from instok3d.evaluators.unified_vis import align_target_cams
+from instok3d.utils.training import forward_backbone
 
 
 class BenchmarkReconEvaluator(Evaluator):
@@ -24,27 +23,23 @@ class BenchmarkReconEvaluator(Evaluator):
     ``<output_subdir>[_pa<pose_align_steps>]/`` of the run directory.
     """
 
-    @inject('dm', 'solver')
     def __init__(
         self,
-        dm,
         solver,
+        output_dir: str,
         pose_align_steps: int = 0,
         pose_align_lr: float = 5e-3,
         output_subdir: str = 'outputs/benchmark_recon',
     ):
         super().__init__()
-        self.dm = dm
-        self.solver = solver
         self.model = solver.model
         self.backbone = solver.backbone
-        self.dm.eval_batch_size = 1
 
         self.pose_align_steps = int(pose_align_steps)
         self.pose_align_lr = float(pose_align_lr)
 
         suffix = f'_pa{self.pose_align_steps}' if self.pose_align_steps > 0 else ''
-        self.report_dir = engine.to_output_dir(f'{output_subdir}{suffix}')
+        self.report_dir = os.path.join(output_dir, f'{output_subdir}{suffix}')
         os.makedirs(self.report_dir, exist_ok=True)
 
         self.psnr_agg = PeakSignalNoiseRatio(data_range=1.0)
@@ -59,8 +54,7 @@ class BenchmarkReconEvaluator(Evaluator):
         target_images = batch['target_images']  # (1, M, 3, H, W)
         target_cams = batch['target_cams']      # (1, M, 5, 4)
 
-        bb_out = self.solver._forward_backbone(input_images, batch)
-        gaussians, _ = self.model(input_images, bb_out)
+        gaussians, _ = self.model(input_images, forward_backbone(self.backbone, input_images, batch))
 
         if self.pose_align_steps > 0:
             target_cams = align_target_cams(
@@ -111,7 +105,6 @@ class BenchmarkReconEvaluator(Evaluator):
                 'pose_align_lr': self.pose_align_lr,
                 'n_scenes': num_samples,
                 'lpips_lib': 'lpips.LPIPS(net=vgg) on [0,1] inputs',
-                'dm_class': type(self.dm).__name__,
             },
             'aggregate': agg,
             'per_scene': per_scene,

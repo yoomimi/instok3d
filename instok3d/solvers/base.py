@@ -14,7 +14,7 @@ class Solver(pl.LightningModule):
         super().__init__()
         self._track_max_score = track_max_score
         self._best_score = None
-        self._additional_callbacks = [_DefaultTaskCallback()]
+        self._callbacks = [_SolverCallback()]
         self._metrics = None
         self._media_log_buffers = {}
         self._log_once_dict = {}
@@ -43,10 +43,7 @@ class Solver(pl.LightningModule):
         self._log_once_dict[name] = log_once
 
     def configure_callbacks(self):
-        return self._additional_callbacks
-
-    def add_callback(self, callback):
-        self._additional_callbacks.append(callback)
+        return self._callbacks
 
     def track_score(self, score):
         """Log ``score`` (the checkpoint monitor) and the best score so far."""
@@ -127,7 +124,13 @@ class Solver(pl.LightningModule):
             self._logged_dict[name] = True
 
 
-class _DefaultTaskCallback(Callback):
+class _SolverCallback(Callback):
+    def on_train_epoch_start(self, trainer, solver) -> None:
+        # The training dataset re-draws its samples every epoch.
+        dataset = getattr(trainer.train_dataloader, 'dataset', None)
+        if hasattr(dataset, 'set_epoch'):
+            dataset.set_epoch(int(trainer.current_epoch))
+
     def on_sanity_check_end(self, trainer, solver):
         if not isinstance(solver, Solver):
             return

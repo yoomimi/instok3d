@@ -1,17 +1,29 @@
 # ScanNet, 8 context views (Table 2).
-#   python evaluate.py eval_scannet_8view e.load=logs/<run>
-dm: scannet_test_8view
-solver: tokenizer_8view
-model: tokenizer_8view
-backbone: vggt_intr_scannet_8view
-eval: unified_vis
+#   python evaluate.py config/eval_scannet_8view.yaml load=logs/<run>
 
-is_best: true         # for training runs: best-score checkpoint (true) or last.ckpt (false)
-data_indices: null    # e.g. 0,8,16 or 0-39; null evaluates every sample
-stage: test
+load: null          # model directory or training run (config.yaml + weights)
+is_best: true       # for training runs: best-score checkpoint (true) or last.ckpt (false)
+data_indices: null  # e.g. 0,8,16 or 0-39; null evaluates every sample
 seed: 0
-gpus: 1
+device: cuda
 
-checkpoint:
-  save_dir: checkpoints
-  mode: max
+# instok3d.data.unified.UnifiedSceneDataModule
+data:
+  batch_size: 1
+  num_workers: 4
+  benchmark:
+    name: scannet_test
+    dataset_root: datasets/scannet_test
+    target_hw: [256, 256]
+    num_views: 8
+    crop_mode: pp_square    # pp_square | dust3r
+    invalid_json_path: assets/scannet_invalid_frames.json
+    instance_mask_h5_root: datasets/scannetv2/gt_instance_mask
+    instance_mask_void_id: 0
+
+# instok3d.evaluators.unified_vis.UnifiedVisEvaluator
+eval:
+  name: unified_vis
+  pose_align_steps: 100
+  pose_align_lr: 0.005
+  save_images: true

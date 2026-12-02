@@ -11,9 +11,8 @@ from torch.nn import functional as F
 from torchmetrics import JaccardIndex
 from torchmetrics.classification import Accuracy
 
-from engine import inject
-from engine.components import DataModule, Solver
 from instok3d.losses.semantic import SemanticDistillationLoss
+from instok3d.solvers.base import Solver
 from instok3d.utils.training import forward_backbone, warmup_cosine_factor
 from instok3d.vis.image import make_image_grid
 from instok3d.vis.mask import colorize_label_map
@@ -63,10 +62,8 @@ class SemanticSolver(Solver):
         track_metric: checkpoint selection score, 'mIoU' or 'feat_cos'.
     """
 
-    @inject('dm', 'model', 'backbone', 'teacher')
     def __init__(
         self,
-        dm: DataModule,
         model: nn.Module,
         backbone: nn.Module,
         teacher: nn.Module,
@@ -88,9 +85,6 @@ class SemanticSolver(Solver):
             raise ValueError(f'track_metric must be one of {_TRACK_METRICS}; got {track_metric!r}')
         self.track_metric = track_metric
 
-        self.dm = dm
-        for callback in getattr(dm, 'get_callbacks', lambda: [])():
-            self.add_callback(callback)
         self.model = model
         self.backbone = backbone
         self.teacher = teacher

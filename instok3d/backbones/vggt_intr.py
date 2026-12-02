@@ -85,7 +85,7 @@ class VGGTIntrBackbone(nn.Module):
         )
 
     def load_pretrained_weights(self) -> bool:
-        """Load the weights and apply the freezing policy (called by the engine before a run)."""
+        """Load the weights and apply the freezing policy (called before a run)."""
         if self._weights_loaded:
             return True
 

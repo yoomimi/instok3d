@@ -1,10 +1,75 @@
-# Step 0: fine-tune VGGT with a pixel-aligned Gaussian head (RealEstate10K, 2 views).
-_base_: train
+# Step 0: fine-tune VGGT with a pixel-aligned Gaussian head (RealEstate10K).
+#   python train.py config/train_backbone_re10k.yaml name=<run>
 
-dm: re10k_backbone
-solver: backbone_finetune_re10k
-model: pixel_aligned
-backbone: vggt_intr_finetune
+name: null          # run name; the run is written to logs/<name>/
+seed: 0
+gpus: -1            # number of GPUs; -1 uses every visible GPU
+debug: false        # true: one training and one validation batch, no logs or checkpoints
+resume: true        # true | last | best | <checkpoint path> | false
+init_from: null     # run dir, model dir, .ckpt or .safetensors that initialises the model
+logger: csv         # csv | wandb
+wandb:
+  project: instok3d
+  entity: null
 
+# Arguments of lightning.pytorch.Trainer.
 trainer:
   max_epochs: 100
+  precision: bf16-mixed
+  gradient_clip_val: 0.5
+  check_val_every_n_epoch: 1
+  log_every_n_steps: 10
+
+# instok3d.data.unified.UnifiedSceneDataModule
+data:
+  batch_size: 32    # per GPU
+  num_workers: 8
+  num_views: 2
+  input_hw: [256, 256]
+  target_hw: [256, 256]
+  normalize_cameras: true
+  use_instance_mask: false
+  view_samplers:
+    paired_2view_re10k:
+      kind: re10k
+      min_gap: 45
+      max_gap: 90
+      eval_index_path: assets/evaluation_index_re10k.json
+  data_sources:
+  - name: re10k
+    view_sampler: paired_2view_re10k
+    dataset_root: datasets/re10k
+    valid_list_path: assets/re10k_valid.json
+    image_resolution: 256
+    repeat: 8
+    phases: [train, val, test]
+
+# instok3d.backbones.vggt_intr.VGGTIntrBackbone
+backbone:
+  img_size: 256
+  patch_size: 16
+  embed_dim: 1024
+  input_hw: [256, 256]
+  freeze: false
+  finetuning_heads: [point]
+  finetuning_num_layers: -1
+  finetuned_weights_path: null
+
+# instok3d.models.pixel_aligned.PixelAlignedReconstructionModel
+model:
+  name: pixel_aligned
+  patch_size: 16
+  sh_degree: 0
+  rendering_resolution: 256
+
+# instok3d.solvers.recon.ReconSolver
+solver:
+  name: recon
+  lr: 0.0002
+  backbone_lr_scale: 0.1
+  weight_decay: 0.01
+  warmup_epochs: 1.0
+  min_lr: 2.0e-06
+  coeff_perceptual: 0.05
+  val_vis_interval: 20
+  track_metric: psnr

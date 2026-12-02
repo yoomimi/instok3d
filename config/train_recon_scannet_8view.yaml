@@ -1,10 +1,92 @@
 # Stage 1: anchor tokens with the rendering loss only (ScanNet + ScanNet++, 8 views).
-_base_: train
+#   python train.py config/train_recon_scannet_8view.yaml name=<run>
 
-dm: scannet_8view_recon
-solver: recon_8view
-model: recon_8view
-backbone: vggt_intr_scannet_8view
+name: null          # run name; the run is written to logs/<name>/
+seed: 0
+gpus: -1            # number of GPUs; -1 uses every visible GPU
+debug: false        # true: one training and one validation batch, no logs or checkpoints
+resume: true        # true | last | best | <checkpoint path> | false
+init_from: null     # run dir, model dir, .ckpt or .safetensors that initialises the model
+logger: csv         # csv | wandb
+wandb:
+  project: instok3d
+  entity: null
 
+# Arguments of lightning.pytorch.Trainer.
 trainer:
   max_epochs: 60
+  precision: bf16-mixed
+  gradient_clip_val: 0.5
+  check_val_every_n_epoch: 1
+  log_every_n_steps: 10
+
+# instok3d.data.unified.UnifiedSceneDataModule
+data:
+  batch_size: 16    # per GPU
+  num_workers: 8
+  num_views: 8
+  input_hw: [256, 256]
+  target_hw: [256, 256]
+  normalize_cameras: false
+  use_instance_mask: false
+  view_samplers:
+    standard_8view:
+      num_views: 8
+      train_strides: [2, 4]
+      eval_stride: 2
+  data_sources:
+  - name: scannet
+    view_sampler: standard_8view
+    dataset_root: datasets/scannetv2
+    gt_subdir: gt_h5
+    invalid_json_path: assets/scannet_invalid_frames.json
+    split_last_n_val: 50
+    frame_load_stride: 10
+    train_epoch_size: 5000
+    phases: [train, val]
+  - name: scannetpp
+    view_sampler: standard_8view
+    dataset_root: datasets/scannetpp
+    gt_subdir: scannetpph5_256
+    val_scene_list_path: nvs_sem_val.txt
+    frame_load_stride: 1
+    train_epoch_size: 5000
+    phases: [train]
+
+# instok3d.backbones.vggt_intr.VGGTIntrBackbone
+backbone:
+  img_size: 256
+  patch_size: 16
+  embed_dim: 1024
+  input_hw: [256, 256]
+  freeze: true
+  finetuned_weights_path: pretrained/backbones/vggt_intr_scannet_8view.safetensors
+
+# instok3d.models.anchor_recon.AnchorReconstructionModel
+model:
+  name: tokenizer
+  patch_size: 16
+  embed_dim: 1024
+  num_heads: 16
+  num_anchor_points: 1024
+  num_encoder_layers: 6
+  num_gaussians_per_anchor: 32
+  sh_degree: 2
+  offset_bound: 0.5
+  rendering_resolution: 256
+  use_instance_queries: false    # Stage 1: anchor tokens only, rendering loss only
+  num_instance_queries: 100
+  num_instance_layers: 4
+  assignment_dim: 384
+  freeze_non_instance_modules: false    # true: train only the grouping head (sequential training)
+
+# instok3d.solvers.recon.ReconSolver
+solver:
+  name: recon
+  lr: 0.0001
+  weight_decay: 0.05
+  warmup_epochs: 0.5
+  min_lr: 1.0e-06
+  coeff_perceptual: 0.05
+  val_vis_interval: 20
+  track_metric: psnr

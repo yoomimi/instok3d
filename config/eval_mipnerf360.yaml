@@ -1,17 +1,26 @@
 # Zero-shot Mip-NeRF 360 with a 2-view Stage-1 model (Table 6).
-#   python evaluate.py eval_mipnerf360 e.load=logs/<run>
-dm: mipnerf360
-solver: recon
-model: recon
-backbone: vggt_intr_scannet_2view
-eval: mipnerf360
+#   python evaluate.py config/eval_mipnerf360.yaml load=logs/<run>
 
-is_best: true         # for training runs: best-score checkpoint (true) or last.ckpt (false)
-data_indices: null    # e.g. 0,8,16 or 0-39; null evaluates every sample
-stage: test
+load: null          # model directory or training run (config.yaml + weights)
+is_best: true       # for training runs: best-score checkpoint (true) or last.ckpt (false)
+data_indices: null  # e.g. 0,8,16 or 0-39; null evaluates every sample
 seed: 0
-gpus: 1
+device: cuda
 
-checkpoint:
-  save_dir: checkpoints
-  mode: max
+# instok3d.data.unified.UnifiedSceneDataModule
+data:
+  batch_size: 1
+  num_workers: 4
+  benchmark:
+    name: mipnerf360
+    dataset_root: datasets/mipnerf360
+    target_hw: [256, 256]
+    image_subdir: images_4
+    baseline_target: 0.25
+
+# instok3d.evaluators.benchmark_recon.BenchmarkReconEvaluator
+eval:
+  name: benchmark_recon
+  pose_align_steps: 100
+  pose_align_lr: 0.005
+  output_subdir: outputs/mipnerf360

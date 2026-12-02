@@ -1,0 +1,30 @@
+# ScanNet, 2 context views, reconstruction metrics only (for a Stage-1 model without the grouping head).
+#   python evaluate.py config/eval_recon_scannet_2view.yaml load=logs/<run>
+
+load: null          # model directory or training run (config.yaml + weights)
+is_best: true       # for training runs: best-score checkpoint (true) or last.ckpt (false)
+# First triplet of each of the 40 scenes; null evaluates all 320 triplets.
+data_indices: "0,8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256,264,272,280,288,296,304,312"
+seed: 0
+device: cuda
+
+# instok3d.data.unified.UnifiedSceneDataModule
+data:
+  batch_size: 1
+  num_workers: 4
+  benchmark:
+    name: scannet_test
+    dataset_root: datasets/scannet_test
+    target_hw: [256, 256]
+    num_views: 2
+    crop_mode: pp_square    # pp_square | dust3r
+    invalid_json_path: assets/scannet_invalid_frames.json
+    instance_mask_h5_root: datasets/scannetv2/gt_instance_mask
+    instance_mask_void_id: 0
+
+# instok3d.evaluators.benchmark_recon.BenchmarkReconEvaluator
+eval:
+  name: benchmark_recon
+  pose_align_steps: 100
+  pose_align_lr: 0.005
+  output_subdir: outputs/benchmark_recon

@@ -1,4 +1,4 @@
-"""Scene-level data module over one or several data sources.
+"""Scene-level data module over one or several data sources and an optional benchmark set.
 
 Each entry of ``data_sources`` names a data handler (``name``), the view sampler it uses
 (``view_sampler``, a key of ``view_samplers``) and its training epoch size, either as
@@ -10,15 +10,15 @@ into a single dataset.
 from __future__ import annotations
 
 import logging
+import os
+import random
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+import lightning.pytorch as pl
 import numpy as np
 import torch
-from lightning.pytorch.callbacks import Callback
 from torch.utils.data import DataLoader, Dataset
 
-from engine import inject
-from engine.components import DataModule
 from instok3d.data.scene_utils import resize_mask_batch, resize_rgb_batch
 from instok3d.utils.cam import (
     normalize_cameras_farthest_unit,
@@ -37,50 +37,76 @@ logger = logging.getLogger(__name__)
 _DEFAULT_TRAIN_EPOCH_SIZE = 5000
 
 
-class UnifiedSceneDataModule(DataModule):
-    @inject(dataset_builder='.dataset')
+def build_benchmark_dataset(name: str, **kwargs) -> Dataset:
+    """Evaluation-only test set: 'scannet_test' or 'mipnerf360'."""
+    if name == 'scannet_test':
+        from .scannet_lsm_test import ScanNetLSMTestDataset
+        return ScanNetLSMTestDataset(**kwargs)
+    if name == 'mipnerf360':
+        from .mipnerf360_test import MipNeRF360TestDataset
+        return MipNeRF360TestDataset(**kwargs)
+    raise ValueError(f'Unknown benchmark: {name}')
+
+
+class UnifiedSceneDataModule(pl.LightningDataModule):
+    """Data of a run: the scenes of ``data_sources`` and / or a ``benchmark`` test set.
+
+    train: the train scenes of ``data_sources``.
+    val:   the val scenes of ``data_sources`` (if any) and the benchmark (if given).
+    test:  the benchmark if given, otherwise the test scenes of ``data_sources``.
+    """
+
     def __init__(
             self,
-            dataset_builder,
-
-            batch_size: int,
+            batch_size: int = 1,
             eval_batch_size: int = -1,
             num_workers: int = 0,
 
             data_sources: Optional[List[Dict[str, Any]]] = None,
             view_samplers: Optional[Dict[str, Any]] = None,
-
+            num_views: int = 2,
             input_hw: Optional[Sequence[int]] = None,
             target_hw: Optional[Sequence[int]] = None,
+            normalize_cameras: bool = False,
+            use_instance_mask: bool = False,
+
+            benchmark: Optional[Dict[str, Any]] = None,
     ):
         """
         Args:
+            batch_size: training batch size per GPU.
+            eval_batch_size: batch size of the val / test scenes of ``data_sources``;
+                <= 0 uses ``batch_size``. The benchmark is always loaded one sample at a time.
             data_sources: list of handler configs (see the module docstring).
             view_samplers: ``{registered sampler name: sampler kwargs}``.
+            num_views, normalize_cameras, use_instance_mask: see ``UnifiedSceneDataset``.
             input_hw: resolution of the context views; None keeps the native one.
             target_hw: resolution of the target views, masks and label maps.
+            benchmark: ``name`` ('scannet_test' | 'mipnerf360') and the arguments of its dataset.
         """
-        super().__init__(batch_size=batch_size, eval_batch_size=eval_batch_size)
+        super().__init__()
 
-        self.dataset_builder = dataset_builder
+        self.batch_size = int(batch_size)
+        self.eval_batch_size = int(eval_batch_size) if eval_batch_size > 0 else self.batch_size
         self.num_workers = int(num_workers)
-        self.input_hw = input_hw
-        self.target_hw = target_hw
-
-        if not data_sources:
-            raise ValueError('data_sources must contain at least one handler config')
-        if not view_samplers:
-            raise ValueError('view_samplers must contain at least one entry')
+        self.benchmark = dict(benchmark) if benchmark else None
+        self.dataset_kwargs: Dict[str, Any] = dict(
+            num_views=num_views,
+            input_hw=input_hw,
+            target_hw=target_hw,
+            normalize_cameras=normalize_cameras,
+            use_instance_mask=use_instance_mask,
+        )
 
         sampler_factories: Dict[str, Callable[[], BaseViewSampler]] = {
             name: get_view_sampler_cls(name, dict(cfg) if cfg else {})
-            for name, cfg in view_samplers.items()
+            for name, cfg in (view_samplers or {}).items()
         }
 
         self.handlers: List[BaseDataHandler] = []
         self._handler_sampler_factories: List[Callable[[], BaseViewSampler]] = []
         self._train_epoch_sizes: List[int] = []
-        for src in data_sources:
+        for src in data_sources or []:
             cfg = dict(src)
             handler_name = cfg.pop('name')
             sampler_ref = cfg.pop('view_sampler')
@@ -100,34 +126,74 @@ class UnifiedSceneDataModule(DataModule):
             self._handler_sampler_factories.append(sampler_factories[sampler_ref])
             self._train_epoch_sizes.append(int(train_epoch_size))
 
-    def dataset(self, phase: str) -> Dataset:
-        kwargs: Dict[str, Any] = {}
-        if self.input_hw is not None:
-            kwargs['input_hw'] = self.input_hw
-        if self.target_hw is not None:
-            kwargs['target_hw'] = self.target_hw
-        return self.dataset_builder(
+        if not self.handlers and self.benchmark is None:
+            raise ValueError('The data config needs data_sources or a benchmark.')
+
+    def enable_debug_mode(self, batch_size: int = 2) -> None:
+        """Quick checks use small batches and load the data in the main process."""
+        self.batch_size = min(self.batch_size, batch_size)
+        self.eval_batch_size = min(self.eval_batch_size, batch_size)
+        self.num_workers = 0
+
+    def _has_scenes(self, phase: str) -> bool:
+        return any(len(handler.get_scenes(phase)) > 0 for handler in self.handlers)
+
+    def _source_loader(self, phase: str) -> DataLoader:
+        dataset = UnifiedSceneDataset(
             handlers=self.handlers,
-            phase=str(phase).strip().lower(),
+            phase=phase,
             view_samplers=[factory() for factory in self._handler_sampler_factories],
             train_epoch_sizes=self._train_epoch_sizes,
-            **kwargs,
+            **self.dataset_kwargs,
+        )
+        is_train = phase == 'train'
+        return self._loader(
+            dataset, batch_size=self.batch_size if is_train else self.eval_batch_size, shuffle=is_train,
         )
 
-    def dataloader(self, dataset: Dataset, phase: str) -> DataLoader:
-        is_train = str(phase).strip().lower() == 'train'
-        bs = self.batch_size if is_train else self.eval_batch_size
-        return DataLoader(
+    def _benchmark_loader(self) -> DataLoader:
+        return self._loader(build_benchmark_dataset(**self.benchmark), batch_size=1, shuffle=False)
+
+    def _loader(self, dataset: Dataset, batch_size: int, shuffle: bool) -> DataLoader:
+        loader = DataLoader(
             dataset,
-            batch_size=bs,
-            shuffle=is_train,
+            batch_size=batch_size,
+            shuffle=shuffle,
             num_workers=self.num_workers,
             pin_memory=True,
             persistent_workers=False,
+            worker_init_fn=_seed_worker,
         )
+        # Seeds the worker processes; the rank offset gives the workers of every DDP
+        # process different seeds. Shuffling keeps using the global generator.
+        seed = os.environ.get('PL_GLOBAL_SEED', None)
+        if seed is not None:
+            rank = self.trainer.global_rank if self.trainer is not None else 0
+            loader.generator = torch.Generator()
+            loader.generator.manual_seed(int(seed) + rank)
+        return loader
 
-    def get_callbacks(self):
-        return [_SetEpochCallback()]
+    def train_dataloader(self) -> DataLoader:
+        return self._source_loader('train')
+
+    def val_dataloader(self) -> List[DataLoader]:
+        loaders: List[DataLoader] = []
+        if self._has_scenes('val'):
+            loaders.append(self._source_loader('val'))
+        if self.benchmark is not None:
+            loaders.append(self._benchmark_loader())
+        return loaders
+
+    def test_dataloader(self) -> DataLoader:
+        if self.benchmark is not None:
+            return self._benchmark_loader()
+        return self._source_loader('test')
+
+
+def _seed_worker(worker_id: int) -> None:
+    worker_seed = torch.initial_seed() % 2 ** 32
+    np.random.seed(worker_seed)
+    random.seed(worker_seed)
 
 
 class UnifiedSceneDataset(Dataset):
@@ -309,13 +375,3 @@ def _apply_s_max_scale(cams: torch.Tensor, n_input: int) -> torch.Tensor:
     c2w_all = c2w_all.clone()
     c2w_all[..., :3, 3] = c2w_all[..., :3, 3] / s_max.squeeze(0)
     return pack_cameras(c2w_all, fxfycxcy_all)
-
-
-class _SetEpochCallback(Callback):
-    """Passes the current epoch to the training dataset so that it re-draws its samples."""
-
-    def on_train_epoch_start(self, trainer, pl_module):
-        loader = trainer.train_dataloader
-        ds = getattr(loader, 'dataset', None) if loader is not None else None
-        if ds is not None and hasattr(ds, 'set_epoch'):
-            ds.set_epoch(int(trainer.current_epoch))

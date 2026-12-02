@@ -1,18 +1,27 @@
 # Feature lifting on ScanNet, 2 context views (Table 1 feature columns, Table 4).
-#   python evaluate.py eval_feature_lifting e.load=pretrained/instok3d_scannet_2view_lseg
-dm: scannet_test_semantic
-solver: semantic
-model: feature_lifting
-backbone: vggt_intr_scannet_2view
-teacher: lseg
-eval: semantic
+#   python evaluate.py config/eval_feature_lifting.yaml load=pretrained/instok3d_scannet_2view_lseg
 
-is_best: true         # for training runs: best-score checkpoint (true) or last.ckpt (false)
-data_indices: null    # e.g. 0,8,16 or 0-39; null evaluates every sample
-stage: test
+load: null          # model directory or training run (config.yaml + weights)
+is_best: true       # for training runs: best-score checkpoint (true) or last.ckpt (false)
+data_indices: null  # e.g. 0,8,16 or 0-39; null evaluates every sample
 seed: 0
-gpus: 1
+device: cuda
 
-checkpoint:
-  save_dir: checkpoints
-  mode: max
+# instok3d.data.unified.UnifiedSceneDataModule
+data:
+  batch_size: 1
+  num_workers: 4
+  benchmark:
+    name: scannet_test
+    dataset_root: datasets/scannet_test
+    target_hw: [256, 256]
+    num_views: 2
+    crop_mode: dust3r    # pp_square | dust3r
+    labels_subdir: labels
+
+# instok3d.evaluators.semantic.SemanticEvaluator
+eval:
+  name: semantic
+  output_subdir: outputs/semantic
+  rgb_resolution: 256
+  feature_resolution: 128

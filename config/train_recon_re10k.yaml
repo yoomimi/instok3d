@@ -1,10 +1,83 @@
-# Stage 1: anchor tokens with the rendering loss only (RealEstate10K, 2 views).
-_base_: train
+# Stage 1: anchor tokens with the rendering loss only (RealEstate10K).
+#   python train.py config/train_recon_re10k.yaml name=<run>
 
-dm: re10k_recon
-solver: recon_re10k
-model: recon
-backbone: vggt_intr_re10k
+name: null          # run name; the run is written to logs/<name>/
+seed: 0
+gpus: -1            # number of GPUs; -1 uses every visible GPU
+debug: false        # true: one training and one validation batch, no logs or checkpoints
+resume: true        # true | last | best | <checkpoint path> | false
+init_from: null     # run dir, model dir, .ckpt or .safetensors that initialises the model
+logger: csv         # csv | wandb
+wandb:
+  project: instok3d
+  entity: null
 
+# Arguments of lightning.pytorch.Trainer.
 trainer:
   max_epochs: 50
+  precision: bf16-mixed
+  gradient_clip_val: 0.5
+  check_val_every_n_epoch: 1
+  log_every_n_steps: 10
+
+# instok3d.data.unified.UnifiedSceneDataModule
+data:
+  batch_size: 8    # per GPU
+  num_workers: 8
+  num_views: 2
+  input_hw: [256, 256]
+  target_hw: [256, 256]
+  normalize_cameras: true
+  use_instance_mask: false
+  view_samplers:
+    paired_2view_re10k:
+      kind: re10k
+      min_gap: 45
+      max_gap: 90
+      eval_index_path: assets/evaluation_index_re10k.json
+  data_sources:
+  - name: re10k
+    view_sampler: paired_2view_re10k
+    dataset_root: datasets/re10k
+    valid_list_path: assets/re10k_valid.json
+    image_resolution: 256
+    repeat: 8
+    phases: [train, val, test]
+
+# instok3d.backbones.vggt_intr.VGGTIntrBackbone
+backbone:
+  img_size: 256
+  patch_size: 16
+  embed_dim: 1024
+  input_hw: [256, 256]
+  freeze: true
+  finetuned_weights_path: pretrained/backbones/vggt_intr_re10k.safetensors
+
+# instok3d.models.anchor_recon.AnchorReconstructionModel
+model:
+  name: tokenizer
+  patch_size: 16
+  embed_dim: 1024
+  num_heads: 16
+  num_anchor_points: 512
+  num_encoder_layers: 6
+  num_gaussians_per_anchor: 32
+  sh_degree: 2
+  offset_bound: 0.1
+  rendering_resolution: 256
+  use_instance_queries: false    # Stage 1: anchor tokens only, rendering loss only
+  num_instance_queries: 100
+  num_instance_layers: 4
+  assignment_dim: 384
+  freeze_non_instance_modules: false    # true: train only the grouping head (sequential training)
+
+# instok3d.solvers.recon.ReconSolver
+solver:
+  name: recon
+  lr: 0.0001
+  weight_decay: 0.05
+  warmup_epochs: 1.0
+  min_lr: 1.0e-06
+  coeff_perceptual: 0.05
+  val_vis_interval: 20
+  track_metric: psnr

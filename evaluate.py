@@ -1,27 +1,62 @@
-import engine
-from engine.components import DataModule, Evaluator, Solver
+"""Evaluate a model directory or a training run.
+
+    python evaluate.py config/eval_scannet_2view.yaml load=pretrained/instok3d_scannet_2view [key=value ...]
+
+The evaluation config provides the data and the evaluator; the model, backbone and solver
+sections come from ``<load>/config.yaml``. Results are written to ``<load>/outputs/``.
+"""
+
+from os import path
+
+from omegaconf import OmegaConf
+
+from instok3d.build import build_datamodule, build_evaluator, build_solver_from_config
+from instok3d.config import CONFIG_NAME, apply_overrides, parse_args
 from instok3d.utils.weights import (
     find_weights_file, load_lightning_state_dict, load_safetensors_state_dict, subset_state_dict,
 )
 
+_MODEL_SECTIONS = ('backbone', 'model', 'solver', 'teacher')
 
-@engine.main(config_dir='config/', default_config_name='eval_scannet_2view', fix_seed=False,
-             load_groups=['solver', 'model', 'backbone', 'teacher'], require='load')
-def main(cfg, eval: Evaluator, solver: Solver, dm: DataModule):
+
+def main():
+    cfg, model_dir = load_eval_config()
+
+    dm = build_datamodule(cfg.data)
+    solver = build_solver_from_config(cfg)
     for module in solver.modules():
         if hasattr(module, 'load_pretrained_weights'):
             module.load_pretrained_weights()
 
-    model_dir = engine.get_current_run_state().output_dir
-    weights_path = find_weights_file(model_dir, is_best=cfg.is_best, mode=cfg.checkpoint.mode)
+    weights_path = find_weights_file(model_dir, is_best=cfg.is_best)
     print(f'Loading weights from {weights_path}')
-    _load_weights(solver, weights_path)
-
+    load_weights(solver, weights_path)
     solver.eval()
-    eval.run(dm, cfg.stage, data_indices=cfg.data_indices, gpus=cfg.gpus, seed=cfg.seed)
+
+    evaluator = build_evaluator(cfg.eval, solver, output_dir=model_dir)
+    evaluator.run(dm.test_dataloader(), data_indices=cfg.data_indices, device=cfg.device, seed=cfg.seed)
 
 
-def _load_weights(solver: Solver, weights_path: str):
+def load_eval_config():
+    """The evaluation config merged with the model sections of ``<load>/config.yaml``."""
+    cfg, overrides = parse_args()
+    load = dict(item.split('=', 1) for item in overrides if '=' in item).get('load', cfg.load)
+    if load is None:
+        raise SystemExit('Pass the model directory or training run with load=<dir>.')
+    if not path.exists(load):
+        raise SystemExit(f'load={load} does not exist.')
+    model_dir = load if path.isdir(load) else path.dirname(load)
+    if not path.exists(path.join(model_dir, CONFIG_NAME)):
+        raise SystemExit(f'load={load}: no {CONFIG_NAME} found in {model_dir}.')
+
+    model_cfg = OmegaConf.load(path.join(model_dir, CONFIG_NAME))
+    for section in _MODEL_SECTIONS:
+        if section in model_cfg:
+            cfg[section] = model_cfg[section]
+    return apply_overrides(cfg, overrides), model_dir
+
+
+def load_weights(solver, weights_path: str):
     if weights_path.endswith('.safetensors'):
         solver.model.load_state_dict(load_safetensors_state_dict(weights_path))
         return

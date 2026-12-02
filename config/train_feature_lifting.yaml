@@ -1,11 +1,96 @@
 # Feature lifting: distil LSeg features into the token groups of a frozen tokenizer.
-_base_: train
+#   python train.py config/train_feature_lifting.yaml name=<run>
 
-dm: feature_lifting
-solver: semantic
-model: feature_lifting
-backbone: vggt_intr_scannet_2view
-teacher: lseg
+name: null          # run name; the run is written to logs/<name>/
+seed: 0
+gpus: -1            # number of GPUs; -1 uses every visible GPU
+debug: false        # true: one training and one validation batch, no logs or checkpoints
+resume: true        # true | last | best | <checkpoint path> | false
+init_from: null     # run dir, model dir, .ckpt or .safetensors that initialises the model
+logger: csv         # csv | wandb
+wandb:
+  project: instok3d
+  entity: null
 
+# Arguments of lightning.pytorch.Trainer.
 trainer:
   max_epochs: 40
+  precision: bf16-mixed
+  gradient_clip_val: 0.5
+  check_val_every_n_epoch: 1
+  log_every_n_steps: 10
+
+# instok3d.data.unified.UnifiedSceneDataModule
+data:
+  batch_size: 16    # per GPU
+  num_workers: 8
+  num_views: 2
+  input_hw: [256, 256]
+  target_hw: [256, 256]
+  normalize_cameras: false
+  use_instance_mask: true
+  view_samplers:
+    standard_8view:
+      num_views: 2
+      train_strides: [2, 4]
+      eval_stride: 2
+  data_sources:
+  - name: scannet
+    view_sampler: standard_8view
+    dataset_root: datasets/scannetv2
+    gt_subdir: gt_h5
+    instance_mask_subdir: gt_instance_mask
+    instance_mask_void_id: 0
+    invalid_json_path: assets/scannet_invalid_frames.json
+    split_last_n_val: 50
+    test_scene_list_file: assets/scannet_test_scenes.txt
+    val_use_test_scene_list: true
+    frame_load_stride: 10
+    train_epoch_size: 5000
+    phases: [train, val]
+    labels_root: datasets/scannet_test
+    labels_subdir: labels
+    labels_frame_fmt: '{:06d}'
+  - name: scannetpp
+    view_sampler: standard_8view
+    dataset_root: datasets/scannetpp
+    gt_subdir: scannetpph5_256
+    val_scene_list_path: nvs_sem_val.txt
+    frame_load_stride: 1
+    train_epoch_size: 5000
+    phases: [train]
+
+# instok3d.backbones.vggt_intr.VGGTIntrBackbone
+backbone:
+  img_size: 256
+  patch_size: 16
+  embed_dim: 1024
+  input_hw: [256, 256]
+  freeze: true
+  finetuned_weights_path: pretrained/backbones/vggt_intr_scannet_2view.safetensors
+
+# instok3d.models.feature_lifting.FeatureLiftingModel
+model:
+  name: feature_lifting
+  recon_model_path: pretrained/instok3d_scannet_2view
+  semantic_dim: 512
+  anchor_low_dim: 8
+  feature_mode: all    # all | group | anchor
+
+# instok3d.solvers.semantic.SemanticSolver
+solver:
+  name: semantic
+  lr: 0.0001
+  weight_decay: 0.05
+  warmup_epochs: 1.0
+  min_lr: 1.0e-06
+  pixel_loss_weight: 1.0
+  instance_shared_weight: 1.0
+  val_vis_interval: 1
+  track_metric: mIoU
+
+# instok3d.teachers.lseg.LSegTeacher
+teacher:
+  half_res: true
+  pretrained_path: pretrained/lseg/demo_e200.ckpt
+  clip_cache_dir: pretrained/clip

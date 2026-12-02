@@ -8,11 +8,12 @@ from torch.nn import functional as F
 from einops import rearrange
 from omegaconf import OmegaConf
 
-from engine import instantiate
 from instok3d.modules.transformer import TransformerParams
 from instok3d.models.anchor_recon.encoder import CrossAttentionEncoder
 from instok3d.models.anchor_recon.assignment import build_hard_assignment
 from instok3d.utils.freeze import convert_to_buffer
+from instok3d.build import build_model
+from instok3d.config import CONFIG_NAME
 from instok3d.utils.weights import load_model_state_dict
 
 from .instill_encoder import InstillEncoder
@@ -50,8 +51,8 @@ class FeatureLiftingModel(nn.Module):
         self.use_group = feature_mode in ('all', 'group')
         self.use_anchor = feature_mode in ('all', 'anchor')
 
-        cfg = OmegaConf.load(os.path.join(recon_model_path, 'config.yaml'))
-        self.recon_model = instantiate(cfg.model)
+        cfg = OmegaConf.load(os.path.join(recon_model_path, CONFIG_NAME))
+        self.recon_model = build_model(cfg.model)
         if not self.recon_model.use_instance_queries:
             raise ValueError(f'The tokenizer at {recon_model_path} has no grouping head.')
 

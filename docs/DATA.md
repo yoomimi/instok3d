@@ -70,7 +70,7 @@ Instance metrics additionally need the instance masks of the test scenes in
 `datasets/scannetv2/gt_instance_mask/` (same format as above; the frame names of the test
 split are the zero-padded ScanNet frame ids).
 
-Protocols (`config/dm/scannet_test_*.yaml`):
+Protocols (`data.benchmark` in `config/eval_scannet_*.yaml`):
 
 - **2 views**: in the sorted frame list of a scene, every index `t` with `t % 8 in {1, 4}`
   is a target and `(t - 1, t + 1)` are the context views: 8 triplets per scene, 320 in
@@ -113,7 +113,7 @@ Each `<shard>.h5` contains one group per sequence (the group name is the sequenc
 | `gt_intrinsics` | `(N, 3, 3)` intrinsics in pixels of the 256 x 256 centre crop |
 
 Frames are resized so that the shorter side is 256 and centre-cropped. The evaluation
-(`config/dm/re10k_test.yaml`) covers the test sequences of the evaluation index that have
+(`config/eval_re10k.yaml`) covers the test sequences of the evaluation index that have
 pseudo-labels in `masks_test/`.
 `assets/re10k_valid.json` lists the usable training sequences per shard and
 `assets/evaluation_index_re10k.json` is the pixelSplat / MVSplat evaluation index

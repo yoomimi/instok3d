@@ -12,9 +12,7 @@ from scipy.optimize import linear_sum_assignment
 from torch.nn import functional as F
 from torchmetrics.functional.image import structural_similarity_index_measure
 
-import engine
-from engine import inject
-from engine.components import Evaluator
+from instok3d.evaluators.base import Evaluator
 from instok3d.metrics.image import MultiViewLPIPS
 from instok3d.metrics.seg_ap import MaskAPMetric
 from instok3d.models.anchor_recon.assignment import build_hard_assignment
@@ -45,19 +43,16 @@ class UnifiedVisEvaluator(Evaluator):
         per_scene/<scene>/t<k>_v<i>_{rgb,seg,gt_rgb,gt_seg}.png  single target-view images
     """
 
-    @inject('dm', 'solver')
     def __init__(
         self,
-        dm,
         solver,
+        output_dir: str,
         pose_align_steps: int = 0,
         pose_align_lr: float = 5e-3,
         save_images: bool = True,
     ):
         super().__init__()
 
-        self.dm = dm
-        self.solver = solver
         self.model = solver.model
         self.backbone = solver.backbone
         self.renderer = self.model.renderer
@@ -65,7 +60,6 @@ class UnifiedVisEvaluator(Evaluator):
             raise ValueError('UnifiedVisEvaluator needs a tokenizer with the grouping head; '
                              'use eval=benchmark_recon for reconstruction-only models.')
 
-        self.dm.eval_batch_size = 1
         self.pose_align_steps = int(pose_align_steps)
         self.pose_align_lr = float(pose_align_lr)
         self.save_images = bool(save_images)
@@ -74,7 +68,7 @@ class UnifiedVisEvaluator(Evaluator):
         self.seg_ap_metric = MaskAPMetric(score_threshold=0.0, mask_threshold=0.5)
 
         suffix = f'_pa{self.pose_align_steps}' if self.pose_align_steps > 0 else ''
-        self.report_dir = engine.to_output_dir(f'outputs/unified{suffix}')
+        self.report_dir = os.path.join(output_dir, f'outputs/unified{suffix}')
         self.merged_dir = os.path.join(self.report_dir, 'merged')
         self.per_scene_dir = os.path.join(self.report_dir, 'per_scene')
         os.makedirs(self.report_dir, exist_ok=True)

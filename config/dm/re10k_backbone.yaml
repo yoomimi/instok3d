@@ -1,2 +1,0 @@
-_base_: re10k_recon
-batch_size: 32

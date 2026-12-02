@@ -1,17 +1,40 @@
 # RealEstate10K, 2 context views (Table 5).
-#   python evaluate.py eval_re10k e.load=logs/<run>
-dm: re10k_test
-solver: tokenizer_re10k
-model: tokenizer
-backbone: vggt_intr_re10k
-eval: unified_vis
+#   python evaluate.py config/eval_re10k.yaml load=logs/<run>
 
-is_best: true         # for training runs: best-score checkpoint (true) or last.ckpt (false)
-data_indices: null    # e.g. 0,8,16 or 0-39; null evaluates every sample
-stage: test
+load: null          # model directory or training run (config.yaml + weights)
+is_best: true       # for training runs: best-score checkpoint (true) or last.ckpt (false)
+data_indices: null  # e.g. 0,8,16 or 0-39; null evaluates every sample
 seed: 0
-gpus: 1
+device: cuda
 
-checkpoint:
-  save_dir: checkpoints
-  mode: max
+# instok3d.data.unified.UnifiedSceneDataModule
+data:
+  batch_size: 1    # per GPU
+  num_workers: 4
+  num_views: 2
+  input_hw: [256, 256]
+  target_hw: [256, 256]
+  normalize_cameras: true
+  use_instance_mask: true
+  view_samplers:
+    paired_2view_re10k:
+      kind: re10k
+      min_gap: 45
+      max_gap: 90
+      eval_index_path: assets/evaluation_index_re10k.json
+  data_sources:
+  - name: re10k
+    view_sampler: paired_2view_re10k
+    dataset_root: datasets/re10k
+    valid_list_path: assets/re10k_valid.json
+    image_resolution: 256
+    instance_mask_dir_fmt: masks_{split}
+    instance_mask_void_id: 0
+    phases: [val, test]
+
+# instok3d.evaluators.unified_vis.UnifiedVisEvaluator
+eval:
+  name: unified_vis
+  pose_align_steps: 100
+  pose_align_lr: 0.005
+  save_images: true

@@ -10,9 +10,7 @@ from torch.nn import functional as F
 from torchmetrics import JaccardIndex
 from torchmetrics.classification import Accuracy
 
-import engine
-from engine import inject
-from engine.components import Evaluator
+from instok3d.evaluators.base import Evaluator
 from instok3d.solvers.semantic import mask_void_predictions
 from instok3d.vis.image import make_grid
 from instok3d.vis.sem_class import colorize_class_map
@@ -33,25 +31,22 @@ class SemanticEvaluator(Evaluator):
         feature_resolution: resolution of the rendered feature maps.
     """
 
-    @inject('dm', 'solver')
     def __init__(
         self,
-        dm,
         solver,
+        output_dir: str,
         output_subdir: str = 'outputs/semantic',
         rgb_resolution: int = 256,
         feature_resolution: int = 128,
     ):
         super().__init__(progress_bar=True)
-        self.dm = dm
         self.solver = solver
         self.model = solver.model
-        self.dm.eval_batch_size = 1
 
         self.rgb_resolution = int(rgb_resolution)
         self.feature_resolution = int(feature_resolution)
 
-        self.report_dir = engine.to_output_dir(output_subdir)
+        self.report_dir = os.path.join(output_dir, output_subdir)
         self.merged_dir = os.path.join(self.report_dir, 'merged')
         os.makedirs(self.merged_dir, exist_ok=True)
 

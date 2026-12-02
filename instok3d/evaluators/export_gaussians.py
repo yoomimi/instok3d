@@ -7,9 +7,7 @@ from typing import Dict
 import numpy as np
 import torch
 
-import engine
-from engine import inject
-from engine.components import Evaluator
+from instok3d.evaluators.base import Evaluator
 from instok3d.models.anchor_recon.assignment import build_hard_assignment
 from instok3d.utils.training import forward_backbone
 
@@ -27,15 +25,11 @@ class GaussianExportEvaluator(Evaluator):
     in standard viewers. A model without the grouping head only produces ``scene.ply``.
     """
 
-    @inject('dm', 'solver')
-    def __init__(self, dm, solver, output_subdir: str = 'outputs/gaussians'):
+    def __init__(self, solver, output_dir: str, output_subdir: str = 'outputs/gaussians'):
         super().__init__()
-        self.dm = dm
-        self.solver = solver
         self.model = solver.model
         self.backbone = solver.backbone
-        self.dm.eval_batch_size = 1
-        self.output_dir = engine.to_output_dir(output_subdir)
+        self.output_dir = os.path.join(output_dir, output_subdir)
 
     def step(self, batch, batch_idx):
         input_images = batch['input_images']  # (1, V, 3, H, W)

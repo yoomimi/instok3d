@@ -15,10 +15,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import torch
 from PIL import Image
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import Dataset
 
-from engine import inject
-from engine.components import DataModule
 from instok3d.data.scannet_lsm_test import crop_resize_dust3r
 from instok3d.utils.cam import normalize_cameras_first_frame, pack_cameras
 
@@ -134,8 +132,8 @@ class MipNeRF360TestDataset(Dataset):
 
     def __init__(
         self,
-        scene_names: Sequence[str],
-        dataset_root: str,
+        dataset_root: str = 'datasets/mipnerf360',
+        scene_names: Optional[Sequence[str]] = None,
         target_hw: Sequence[int] = (256, 256),
         image_subdir: str = 'images_4',
         llff_hold: int = DEFAULT_LLFF_HOLD,
@@ -148,6 +146,11 @@ class MipNeRF360TestDataset(Dataset):
         self.llff_hold = int(llff_hold)
         self.test_ids = tuple(int(v) for v in test_ids)
         self.baseline_target = float(baseline_target)
+
+        if not self.dataset_root.is_dir():
+            raise FileNotFoundError(f'Dataset root does not exist: {self.dataset_root}')
+        if scene_names is None:
+            scene_names = MIPNERF360_PUBLIC_SCENES
 
         self._scene_cam: Dict[str, Dict[str, float]] = {}
         self.samples: List[Dict[str, Any]] = []
@@ -239,52 +242,3 @@ class MipNeRF360TestDataset(Dataset):
             'input_frame_ids': np.array(sample['context_positions'], dtype=np.int64),
             'target_frame_ids': np.array(sample['target_positions'], dtype=np.int64),
         }
-
-
-class MipNeRF360TestDataModule(DataModule):
-    """Evaluation-only data module of the Mip-NeRF 360 test set."""
-
-    @inject(dataset_builder='.dataset')
-    def __init__(
-        self,
-        dataset_builder,
-        batch_size: int = 1,
-        eval_batch_size: int = 1,
-        num_workers: int = 4,
-        dataset_root: str = 'datasets/mipnerf360',
-        scene_names: Optional[Sequence[str]] = None,
-    ):
-        super().__init__(batch_size=batch_size, eval_batch_size=eval_batch_size)
-        self.dataset_builder = dataset_builder
-        self.dataset_root = str(dataset_root)
-        self.num_workers = int(num_workers)
-
-        root = Path(self.dataset_root)
-        if not root.is_dir():
-            raise FileNotFoundError(f'Dataset root does not exist: {root}')
-        requested = list(scene_names) if scene_names else list(MIPNERF360_PUBLIC_SCENES)
-        self._scene_names = [s for s in requested if (root / s).is_dir()]
-        if len(self._scene_names) < len(requested):
-            logger.warning(
-                'Mip-NeRF 360 scenes missing under %s: %s',
-                root, [s for s in requested if s not in self._scene_names],
-            )
-        if not self._scene_names:
-            raise RuntimeError(f'No Mip-NeRF 360 scenes found under {root}')
-
-    def dataset(self, phase: str) -> Dataset:
-        if str(phase).strip().lower() == 'train':
-            raise NotImplementedError('MipNeRF360TestDataModule has no training split.')
-        return self.dataset_builder(
-            scene_names=self._scene_names,
-            dataset_root=self.dataset_root,
-        )
-
-    def dataloader(self, dataset: Dataset, phase: str) -> DataLoader:
-        return DataLoader(
-            dataset,
-            batch_size=self.eval_batch_size,
-            shuffle=False,
-            num_workers=self.num_workers,
-            pin_memory=True,
-        )
